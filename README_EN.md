@@ -201,9 +201,9 @@ The watchdog checks every 20 minutes and restarts the service if it died.
 OCI-A1-upgrade-retry/
 │
 ├── upgrade_retry.py               # ⭐ Main loop: check for an instance, then upgrade or create
-├── README.md                      # Project home (中文)
+├── README.md                      # Project home (Chinese)
 ├── README_EN.md                   # Project home (English)
-├── MUSE_INSTRUCTIONS.md           # Copy-paste prompt for Muse (中文 + English)
+├── MUSE_INSTRUCTIONS.md           # Copy-paste prompt for Muse (Chinese + English)
 ├── usage_check.py                 # Read-only helper: instance shapes + daily costs
 ├── oci-upgrade-retry.service      # systemd service
 ├── oci-upgrade-retry-watchdog.service
