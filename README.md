@@ -6,11 +6,10 @@
 
 **循环调用甲骨文官方 API，直到机房有容量为止。**
 
-*Loop the official OCI API until the host has capacity — create a new 4 OCPU / 24 GB instance if you have none, or upgrade your 2 OCPU / 12 GB one to 4 OCPU / 24 GB.*
-
+[![English](https://img.shields.io/badge/English-English%20Version-4c9aff)](./README_EN.md)
 [![Oracle](https://img.shields.io/badge/Oracle-A1%20Free-C74634)](https://www.oracle.com/cloud/free/)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776ab)](https://www.python.org/)
-[![Retry](https://img.shields.io/badge/重试-每120秒-2ea44f)](./upgrade_retry.py)
+[![重试](https://img.shields.io/badge/重试-每120秒-2ea44f)](./upgrade_retry.py)
 [![License](https://img.shields.io/github/license/2186748980/OCI-A1-upgrade-retry)](./LICENSE)
 
 <br>
@@ -87,8 +86,6 @@ export OCI_SSH_PUBLIC_KEY_FILE=~/.oci/ssh-key.pub
 ```
 
 > **核心目标只有一个：一次失败不把机子晾在停机状态。**
-
-*The hard part of getting 4 OCPU / 24 GB on an Always Free A1 instance isn't the operation — it's host capacity. This script loops the official API every 120 seconds until capacity appears, and a failed attempt never leaves your instance stopped.*
 
 ---
 
@@ -203,6 +200,8 @@ tail -f upgrade_retry.log
 OCI-A1-upgrade-retry/
 │
 ├── upgrade_retry.py               # ⭐ 主循环：先查有没有机子，再升配或新建
+├── README.md                      # 项目主页（中文）
+├── README_EN.md                   # 项目主页（English）
 ├── MUSE_INSTRUCTIONS.md           # 复制发给 Muse 的指令（中文 + English）
 ├── usage_check.py                 # 只读小工具：实例形状 + 每天费用
 ├── oci-upgrade-retry.service      # systemd 服务
@@ -210,8 +209,7 @@ OCI-A1-upgrade-retry/
 ├── oci-upgrade-retry-watchdog.timer  # 看门狗，每 20 分钟
 ├── watchdog.sh                    # 看门狗逻辑
 ├── run.sh                         # 不用 systemd 的后台跑法
-├── LICENSE                        # MIT
-└── README.md                      # 项目主页
+└── LICENSE                        # MIT
 ```
 
 ---
