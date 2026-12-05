@@ -1,14 +1,32 @@
-# OCI A1 Shape-Upgrade Retry
+# OCI A1 Get-or-Create Retry
 
-Loop the official OCI Compute API (`UpdateInstance`) until the host has
-capacity to resize an existing Always Free `VM.Standard.A1.Flex`
-instance — typically 2 OCPU / 12 GB → 4 OCPU / 24 GB. Each attempt stops
-the instance, tries the resize, and starts the instance back up, so a
-failed attempt never leaves your instance stopped.
+Two cases, one script:
 
-循环调用甲骨文官方 API（`UpdateInstance`），直到机房有容量把一台已有的
-免费 A1 Flex 实例升配（通常是 2 核 12G → 4 核 24G）。每次尝试都会先停
-机、再改配置，失败就立刻把机子开回来，不会把实例晾在停机状态。
+- **No instance yet** → create a new Always Free `VM.Standard.A1.Flex`
+  instance directly at 4 OCPU / 24 GB (`LaunchInstance`), retrying on
+  "Out of host capacity" until the host accepts it.
+- **An instance already exists** (typically 2 OCPU / 12 GB) → upgrade it
+  to 4 OCPU / 24 GB (`UpdateInstance`). Each attempt stops the instance,
+  tries the resize, and starts the instance back up, so a failed attempt
+  never leaves your instance stopped.
+
+没有机子就直接建一台 4 核 24G，有 2 核 12G 的机子就把它升到 4 核 24G。
+建机子用 `LaunchInstance`，升配用 `UpdateInstance`，都是循环调甲骨文
+官方 API 直到机房有容量为止；每次升配尝试都会先停机、再改配置，失败
+就立刻把机子开回来，不会把实例晾在停机状态。
+
+Which case applies is decided by discovery, in order:
+
+1. `OCI_INSTANCE_ID` is set → `GetInstance` on that OCID. Found → upgrade.
+   404 NotFound → create. Already 4/24 and RUNNING → success.
+2. `OCI_INSTANCE_ID` is not set → list instances and look for one named
+   `OCI_INSTANCE_NAME` (default `"arm-server"`). One match → upgrade.
+   No match → create. More than one match → the script stops and asks
+   you to set `OCI_INSTANCE_ID`.
+
+先按 `OCI_INSTANCE_ID` 查，查不到就按名字 `OCI_INSTANCE_NAME`（默认
+`arm-server`）找，找到就升配，找不到就新建；同名有多个就停下来让
+你指定 OCID。
 
 ## Background / 来源
 
@@ -16,9 +34,11 @@ Method follows the second stage of the
 [linux.do post 3236909](https://linux.do/t/topic/3236909) ("Let Muse grab
 Oracle Osaka: from 0 to 2C12G, then upgrade to 4C24G"). That post's repo,
 [WendyChen330/oci-arm-retry](https://github.com/WendyChen330/oci-arm-retry),
-only contains `LaunchInstance` scripts for claiming a *new* instance;
-there is no upgrade script there, so `upgrade_retry.py` was written from
-scratch for resizing an *existing* instance.
+contains `LaunchInstance` scripts for claiming a *new* instance — the
+create path here follows the same approach (auto-create a VCN/subnet/
+internet gateway if missing, newest Ubuntu image, SSH public key) — and
+describes a second stage that loops `UpdateInstance` to resize an
+*existing* instance (the upgrade path here).
 
 The original author needed **1448 attempts over about 3 days** at a
 120-second interval before the resize was accepted. Patience is the whole
@@ -29,7 +49,14 @@ game — the script does the waiting for you.
 
 ## How it works / 工作流程
 
-Each cycle（每轮）:
+Discovery first（先查有没有机子）:
+
+0. `OCI_INSTANCE_ID` set → `GetInstance`. `OCI_INSTANCE_ID` unset →
+   list instances named `OCI_INSTANCE_NAME`. Found → upgrade path
+   below. Not found (404 / no match) → create path below. Several
+   matches → exit 2, set `OCI_INSTANCE_ID`.
+
+Upgrade path（升配）:
 
 1. `GetInstance` — already at the target shape and RUNNING → success, exit 0.
 2. Instance RUNNING → stop it (changing a Flex shape requires the
@@ -44,11 +71,33 @@ Each cycle（每轮）:
    errors risks locking the account — deliberately different from
    `oci_retry.py`, which retries every `ServiceError`.
 
+Create path（新建）:
+
+1. Check the SSH public key first — missing → exit 2, nothing is
+   created. The script never creates an instance without an SSH key
+   and never generates a key silently.
+2. Reuse the VCN `arm-vcn` / subnet `arm-subnet` if they exist, else
+   create them (internet gateway, `0.0.0.0/0` route, ingress 22/80/443).
+   Pick the first availability domain and the newest Canonical Ubuntu
+   image for the target shape.
+3. `LaunchInstance` at the target shape (default 4 OCPU / 24 GB, boot
+   volume 100 GB). On `Out of host capacity`, sleep 120 s and retry.
+   Any other API error → **stop immediately, exit 3**, same fatal rule
+   as the upgrade path.
+4. Once accepted → wait for RUNNING, verify the shape, log SUCCESS with
+   the new instance OCID and public IP. The create path never deletes
+   or modifies any existing instance. If the script is killed after a
+   create was accepted, re-running it finds the new instance by name
+   and finishes from there instead of creating a second one.
+
 ## Requirements / 准备
 
 - Python 3.12+
 - An OCI API key (generate it yourself in the Console — see below)
-- The instance must already exist in your tenancy's home region
+- The instance must already exist in your tenancy's home region, **or**
+  nothing at all — the script creates one if there is none
+- For the create path: an SSH key pair. The public key goes on the new
+  instance; without it the script refuses to create anything
 
 ```bash
 python3 -m venv venv
@@ -80,25 +129,45 @@ python3 -m venv venv
    key_file=~/.oci/oci_api_key.pem
    ```
 
-4. Tell the script which instance to upgrade (required):
+4. Tell the script what to aim at. Either is enough — if you give
+   neither, it looks for an instance named `arm-server`, and creates
+   one if there is none:
 
    ```bash
-   export OCI_INSTANCE_ID=ocid1.instance.oc1..xxxx
+   export OCI_INSTANCE_ID=ocid1.instance.oc1..xxxx   # upgrade this one
+   # or
+   export OCI_INSTANCE_NAME=arm-server               # find by name / name the new one
    ```
 
-   Find the OCID in the Console: Compute → Instances → your instance →
-   Instance information → OCID.
+   Find an existing instance's OCID in the Console: Compute → Instances
+   → your instance → Instance information → OCID.
+
+5. For the create path only, provide an SSH public key (one of these,
+   in priority order — the script checks them before creating anything):
+
+   ```bash
+   ssh-keygen -t ed25519 -f ~/.oci/ssh-key  # if you have no key pair yet
+   export OCI_SSH_PUBLIC_KEY_FILE=~/.oci/ssh-key.pub
+   # or paste the .pub contents:
+   export OCI_SSH_PUBLIC_KEY="ssh-ed25519 AAAA..."
+   # or add ssh_public_key_file=<path to your .pub> to ~/.oci/config
+   ```
 
 ### Environment variables / 环境变量
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OCI_INSTANCE_ID` | — (required) | OCID of the instance to upgrade |
+| `OCI_INSTANCE_ID` | — (optional) | OCID of the instance to upgrade. If unset, discovery by name runs instead |
+| `OCI_INSTANCE_NAME` | `arm-server` | Display name to look for / to give a new instance |
 | `OCI_REGION` | region in `~/.oci/config` | Region identifier, e.g. `ap-singapore-1` |
 | `OCI_TARGET_OCPUS` | `4` | Target OCPU count |
 | `OCI_TARGET_MEMORY_GBS` | `24` | Target memory in GB |
 | `OCI_RETRY_INTERVAL` | `120` | Seconds between attempts |
 | `OCI_CONFIG_FILE` | `~/.oci/config` | Path to the OCI config file |
+| `OCI_BOOT_VOLUME_SIZE_IN_GBS` | `100` | Boot volume size for a *new* instance (Always Free total: 200 GB) |
+| `OCI_UBUNTU_VERSION` | `24.04` | Ubuntu version for a *new* instance |
+| `OCI_SSH_PUBLIC_KEY_FILE` | `~/.oci/ssh-key.pub` | SSH public key file for a *new* instance |
+| `OCI_SSH_PUBLIC_KEY` | — | Raw SSH public key text (overrides the file) |
 
 ## Run / 运行
 
@@ -153,8 +222,9 @@ before running it.
 
 ## After success / 成功之后必须做的事
 
-1. Confirm the instance is at the target shape and RUNNING, with the
-   same public IP and boot volume as before.
+1. Confirm the instance is at the target shape and RUNNING. Upgrade
+   case: same public IP and boot volume as before. Create case: note
+   the new public IP from the log — that is the address you SSH to.
 2. **Revoke the API key in the Console** (My profile → API Keys →
    delete it). It was only needed for the retry loop.
 3. **Verify the bill is $0.** Set a $1 budget alert and pull the daily
@@ -175,18 +245,23 @@ before running it.
 - Never commit `.pem` / `.key` files, `~/.oci/config`, `proxy.env`, or
   `*.log` — see `.gitignore`.
 - A newly created API key can take a few minutes before write calls
-  (STOP / START / UpdateInstance) are accepted, while reads already
-  work — if the first attempt fails with 401 `NotAuthenticated`, wait a
-  few minutes and restart; do not hammer it.
-- Every attempt briefly stops the instance (~1 minute of downtime per
-  cycle). Don't run this against an instance carrying anything that
-  can't tolerate that.
+  (STOP / START / UpdateInstance / LaunchInstance) are accepted, while
+  reads already work — if the first attempt fails with 401
+  `NotAuthenticated`, wait a few minutes and restart; do not hammer it.
+- Every upgrade attempt briefly stops the instance (~1 minute of
+  downtime per cycle). Don't run this against an instance carrying
+  anything that can't tolerate that.
+- The create path never deletes or modifies any existing instance, and
+  never creates an instance without an SSH public key. If it is killed
+  after a create was accepted, re-running it finds the new instance by
+  name instead of creating a second one.
 
 ## Files / 文件
 
 | File | Purpose |
 |---|---|
-| `upgrade_retry.py` | Main retry loop (official `oci` SDK only) |
+| `upgrade_retry.py` | Main get-or-create retry loop (official `oci` SDK only) |
+| `MUSE_INSTRUCTIONS.md` | Copy-paste prompt for Muse (Chinese + English) |
 | `usage_check.py` | Read-only helper: instance shapes + daily usage costs |
 | `oci-upgrade-retry.service` | systemd service |
 | `oci-upgrade-retry-watchdog.service` / `.timer` | Watchdog, every 20 minutes |
