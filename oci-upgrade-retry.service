@@ -1,0 +1,37 @@
+[Unit]
+Description=Oracle A1 shape upgrade retry (2 OCPU/12GB -> 4 OCPU/24GB)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Replace YOUR_USER with your own username, and set OCI_INSTANCE_ID to the
+# OCID of the instance you want to upgrade (see README.md). All other
+# paths below are placeholders — adjust them to where you cloned this repo.
+User=root
+Environment=HOME=/home/YOUR_USER
+Environment=OCI_CONFIG_FILE=/home/YOUR_USER/.oci/config
+Environment=OCI_INSTANCE_ID=ocid1.instance.oc1..xxxx
+# Optional overrides (defaults: 4 OCPU / 24 GB, retry every 120s):
+# Environment=OCI_TARGET_OCPUS=4
+# Environment=OCI_TARGET_MEMORY_GBS=24
+# Environment=OCI_RETRY_INTERVAL=120
+# Environment=OCI_REGION=ap-singapore-1
+# If your machine reaches the internet through an egress proxy, add its
+# variables here (or via an EnvironmentFile) — never commit proxy
+# credentials to the repo.
+WorkingDirectory=/home/YOUR_USER/oci-upgrade-retry-public
+ExecStart=/home/YOUR_USER/oci-upgrade-retry-public/venv/bin/python /home/YOUR_USER/oci-upgrade-retry-public/upgrade_retry.py
+# Restart on crash, but NOT on clean exits:
+#   exit 0 = upgraded (done), exit 2 = no/invalid config, exit 3 = fatal API
+#   error (auth/rate-limit) — restarting those would hammer OCI or loop forever.
+Restart=on-failure
+RestartPreventExitStatus=2 3
+RestartSec=60
+StartLimitBurst=5
+StartLimitIntervalSec=600
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

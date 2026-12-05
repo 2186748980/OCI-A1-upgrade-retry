@@ -1,0 +1,7 @@
+[Unit]
+Description=Watchdog: restart Oracle A1 upgrade retry if dead
+
+[Service]
+Type=oneshot
+# Replace YOUR_USER with your own username (see README.md).
+ExecStart=/home/YOUR_USER/oci-upgrade-retry-public/watchdog.sh

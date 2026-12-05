@@ -1,0 +1,17 @@
+# Python / runtime
+venv/
+__pycache__/
+*.py[cod]
+
+# Logs
+*.log
+
+# OCI credentials — NEVER commit these
+.oci/
+*.pem
+*.key
+config
+
+# Local proxy / environment files (may contain auth tokens)
+proxy.env
+.env
